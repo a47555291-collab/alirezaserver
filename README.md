@@ -18,15 +18,12 @@ Manage Nova inbounds, OpenVPN clients, DNS and subscription delivery from a sing
 
 Use a fresh **Ubuntu 24.04** or **Debian 12/13** server on **x86-64** with sudo, Internet access and a recovery console. Back up existing services off-host first. The installer changes system services and networking, and downloads additional components. It needs an available DNS listener on the selected IP.
 
-1. Clone the project with the commands below. If you already downloaded [install.sh](install.sh) and [SHA256SUMS](SHA256SUMS) from the same revision, skip the first two lines.
-2. In the directory containing both files, verify the installer and inspect it before running as root.
+### 🚀 One-command installation
+
+Run in an empty directory with `curl` installed. No Git required. Omit `sudo` as root. The [launcher](get.sh) verifies the installer checksum and Bash syntax. Keep `install.sh` here for maintenance.
 
 ```bash
-git clone --depth 1 https://github.com/a47555291-collab/alirezaserver.git
-cd alirezaserver
-sha256sum --check SHA256SUMS && bash -n install.sh
-less install.sh
-sudo bash install.sh
+curl -fsSL --retry 3 https://raw.githubusercontent.com/a47555291-collab/alirezaserver/main/get.sh -o get.sh && sudo bash get.sh
 ```
 
 Stop if verification fails. Once installation finishes, open the panel address printed by the installer. Run `sudo alireza` to access the terminal menu.
