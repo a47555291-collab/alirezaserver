@@ -1,0 +1,10 @@
+*.pem
+*.key
+.env*
+*.sqlite*
+*.db*
+*.log
+node_modules/
+*.zip
+*.bak
+private*/
