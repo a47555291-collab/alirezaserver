@@ -1,0 +1,14 @@
+name: Check installer
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sha256sum --check SHA256SUMS
+      - run: bash -n install.sh
+      - run: test -s README.md && test -s README.fa.md
