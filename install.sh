@@ -151414,6 +151414,9 @@ After=network-online.target
 [Service]
 WorkingDirectory=$ROOT/$name
 Environment=DNS_UI_DIR=$ROOT/dns-ui
+# Reserve HTTP-01 for Nova and the HTTPS frontend for Xray.
+SocketBindDeny=tcp:80
+SocketBindDeny=tcp:443
 Environment=GOMEMLIMIT=${mem}MiB
 Environment=GOMAXPROCS=1
 Environment=GOGC=65
@@ -151567,7 +151570,7 @@ node --input-type=module - <<'JS'
 import{servers,run,ready}from'/opt/alirezaserver/backend.mjs';
 for(const s of servers())if(s.enabled){const u='alireza-openvpn@'+s.id+'.service';const active=await run('systemctl',['is-active',u]).catch(()=> '');if(active.trim()!=='active'||process.env.FW_CHANGED==='1'||process.env.OV_CHANGED==='1'){await run('systemctl',['restart',u]);await ready(s);}}
 JS
-if [[ "$ADDON_CHANGED" == 1 || "$DROPIN_BEFORE" != "$(artifact_hash "$DROPIN")" ]]; then systemctl restart nova-agent.service; else systemctl start nova-agent.service; fi
+if [[ "$ADDON_CHANGED" == 1 || "$DROPIN_BEFORE" != "$(artifact_hash "$DROPIN")" ]] || ! ss -H -ltn "sport = :80" | grep -q .; then systemctl restart nova-agent.service; else systemctl start nova-agent.service; fi
 python3 - <<'PY'
 import json,pathlib
 p=pathlib.Path('/var/lib/alirezaserver/nova-source.json')
