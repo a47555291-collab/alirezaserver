@@ -26,6 +26,14 @@ Run in an empty directory with `curl` installed. No Git required. Omit `sudo` as
 curl -fsSL --retry 3 https://raw.githubusercontent.com/a47555291-collab/alirezaserver/main/get.sh -o get.sh && sudo bash get.sh
 ```
 
+### Experimental shared ports
+
+Test on a disposable Linux host with console recovery and off-host backups first. The main branch command applies only after publication. For a local copy use `sudo bash install.sh`. Initial setup builds the modified DNS-UI locally using Go 1.27.4, pinned modules and geo downloads. The build needs network access and free disk space. Performance on 1 GiB RAM has not been validated.
+
+The migration re-enables local L7 once. It preserves later user changes. The integrated engine listens on internal TCP 18080 and 18443. Do not expose these ports. nftables redirects inbound web traffic to the engine. ACME, the panel host and unmatched names go to Nova or Xray. Keep panel names out of proxy groups. Check A/AAAA records and provider ingress for TCP 80 and 443. Policy table 30241 and priority 3024 must be free. Test both authorized and denied clients, public TLS, VPN sessions and reboot recovery before production use.
+
+For emergency direct web access run `sudo systemctl stop alireza-dns-ui` from SSH. This also stops DNS temporarily. Inspect `journalctl -u alireza-dns-ui` if shared-front fails.
+
 Stop if verification fails. Once installation finishes, open the panel address printed by the installer. Run `sudo alireza` to access the terminal menu.
 
 > [!IMPORTANT]
