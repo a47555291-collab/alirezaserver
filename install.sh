@@ -499,7 +499,9 @@ az_apt update
 az_apt install -y kmod nftables ca-certificates curl python3 python3-paramiko openssh-client openssl openvpn iptables iproute2 dnsutils logrotate python3-bcrypt
 [[ -c /dev/net/tun ]] || { modprobe tun || true; }
 [[ -c /dev/net/tun ]] || die '/dev/net/tun is unavailable; ask the VPS provider to enable TUN.'
-WORK=$(mktemp -d /tmp/alirezaserver.XXXXXXXX)
+# Keep the Go toolchain and build cache off memory-backed /tmp.
+install -d -m 700 /var/cache/alirezaserver
+WORK=$(mktemp -d /var/cache/alirezaserver/work.XXXXXXXX)
 DNS_ADDRESS=$(ip -j -4 route get 1.1.1.1 | python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r.get("prefsrc") or r.get("src") or "")')
 [[ -n "$DNS_ADDRESS" ]] || die 'Could not determine the server IPv4 address.'
 export DNS_ADDRESS
@@ -11787,7 +11789,8 @@ UxJQ8cjN4fNngd4i7hNnQfQwG8+ffdejB/TwJ8ffmkbw0yZesrU18/fpO8ywxHJL8fNnIAipVe7V8M0V
 AZGO
  verify dns-source.tgz "$srcHash"
  tar -xzf dns-source.tgz -C source
- export GOCACHE="$WORK/cache" GOPATH="$WORK/gopath" GOMAXPROCS=1 GOMEMLIMIT=320MiB CGO_ENABLED=0 GOTOOLCHAIN=local
+ mkdir -p "$WORK/go-tmp"
+ export GOTMPDIR="$WORK/go-tmp" GOCACHE="$WORK/cache" GOPATH="$WORK/gopath" GOMAXPROCS=1 GOMEMLIMIT=280MiB GOGC=55 CGO_ENABLED=0 GOTOOLCHAIN=local
  if ! command -v go >/dev/null || [[ "$(go env GOVERSION)" != go1.27.4 ]]; then
   download https://go.dev/dl/go1.27.4.linux-amd64.tar.gz go.tgz || download https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz go.tgz
   verify go.tgz 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
@@ -11811,7 +11814,8 @@ AZGO
  az_progress dependencies timeout 600 go mod download || az_progress retry timeout 600 go mod download
  go mod verify
  log 'Checking DNS routes...'
- az_progress DNS-test timeout 1200 go test -mod=readonly -p 1 ./internal/engine -run '^TestRouteSelection$'
+ # Keep the route test. Run static analysis on a development host, outside the VPS build.
+ az_progress DNS-test timeout 1200 go test -vet=off -trimpath -mod=readonly -p 1 ./internal/engine -run '^TestRouteSelection$'
  log 'Building DNS engine...'
  az_progress DNS-build timeout 1800 go build -mod=readonly -p 1 -trimpath -ldflags '-s -w -X github.com/Sir-MmD/dns-ui/internal/version.Version=v0.2.0' -o "$WORK/dns-ui" ./cmd/dns-ui
  printf '%s %s\n' "$srcHash" "$(sha256sum "$WORK/dns-ui" | cut -d' ' -f1)" > "$WORK/dns-front.build"

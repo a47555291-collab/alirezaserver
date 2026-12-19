@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 base=https://raw.githubusercontent.com/a47555291-collab/alirezaserver/main
-sha=9e3404decc1a71224022957e078cc41f374732e11703a5954f00f62bfa5bf602
+sha=3b4fa6b792ff6344dca9f0e56db8bc1bdea5ad8857c612b07d9d1c029d9531e0
 tmp=$(mktemp ./install.sh.XXXXXXXX)
 trap 'rm -f -- "$tmp"' EXIT
 fetch(){
