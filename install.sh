@@ -32,7 +32,7 @@ DNS_VERSION=v0.2.0
 NOVA_BASE="https://raw.githubusercontent.com/IRNova/Nova-Server/$NOVA_COMMIT"
 log(){ printf '\n[alirezaserver] %s\n' "$*"; }
 die(){ printf '\nERROR: %s\n' "$*" >&2; exit 1; }
-download(){ curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 600 --retry 3 --retry-delay 3 --output "$2" "$1"; }
+download(){ curl --speed-limit 512 --speed-time 45 --proto-redir "=https" --fail --location --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 600 --retry 3 --retry-delay 3 --output "$2" "$1"; }
 verify(){ printf '%s  %s\n' "$2" "$1" | sha256sum --check --status || die "Checksum mismatch: $1"; }
 # BEGIN Xray installer safety patch
 patch_nova_xray(){
@@ -482,8 +482,21 @@ fi
 STAGE=prerequisites
 log 'Installing prerequisites (the shared DNS frontend is built once on first install).'
 export DEBIAN_FRONTEND=noninteractive
-apt-get -o DPkg::Lock::Timeout=300 update
-apt-get -o DPkg::Lock::Timeout=300 install -y ca-certificates curl python3 python3-paramiko openssh-client openssl openvpn iptables iproute2 dnsutils logrotate python3-bcrypt
+if command -v cloud-init >/dev/null && cloud-init status 2>/dev/null | grep -q '^status: running'; then
+ log 'Waiting for first-boot provisioning (up to 5 minutes)...'
+ timeout 300 cloud-init status --wait || log 'Check cloud-init status if package installation fails.'
+fi
+az_apt(){
+ local delay
+ for delay in 5 15 0; do
+  if apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 "$@"; then return 0; fi
+  if ((delay==0)); then die 'Package setup failed. Inspect apt sources, DNS, disk space and cloud-init status.'; fi
+  log "Package manager busy or unreachable. Retrying in ${delay}s."
+  sleep "$delay"
+ done
+}
+az_apt update
+az_apt install -y kmod nftables ca-certificates curl python3 python3-paramiko openssh-client openssl openvpn iptables iproute2 dnsutils logrotate python3-bcrypt
 [[ -c /dev/net/tun ]] || { modprobe tun || true; }
 [[ -c /dev/net/tun ]] || die '/dev/net/tun is unavailable; ask the VPS provider to enable TUN.'
 WORK=$(mktemp -d /tmp/alirezaserver.XXXXXXXX)
@@ -510,7 +523,17 @@ if [[ $MANAGED == 0 ]]; then check_ports; fi
 STAGE=studio-download
 log '[1/5] Verifying DNS-UI.'
 STAGE=dns-shared-build
-apt-get -o DPkg::Lock::Timeout=300 install -y nftables
+install -d -m 700 /var/cache/alirezaserver
+az_progress(){
+ local label=$1 pid rc=0
+ shift
+ (while sleep 30; do printf '[alirezaserver] %s ... %ss elapsed\n' "$label" "$SECONDS"; done) &
+ pid=$!
+ "$@" || rc=$?
+ kill "$pid" 2>/dev/null || true
+ wait "$pid" 2>/dev/null || true
+ return "$rc"
+}
 (
  set -Eeuo pipefail
  cd "$WORK"
@@ -522,6 +545,13 @@ apt-get -o DPkg::Lock::Timeout=300 install -y nftables
    cp "$APP/dns-ui" dns-ui
    exit 0
   fi
+ fi
+ cache=/var/cache/alirezaserver/dns-$srcHash
+ if [[ -s "$cache" && -s "$cache.sha" ]] && [[ "$(sha256sum "$cache" | cut -d' ' -f1)" == "$(cat "$cache.sha")" ]]; then
+  log 'Reusing verified local DNS build after interrupted installation.'
+  cp "$cache" dns-ui
+  printf '%s %s\n' "$srcHash" "$(cat "$cache.sha")" > dns-front.build
+  exit 0
  fi
  mkdir source
  base64 -d > dns-source.tgz <<'AZGO'
@@ -11766,7 +11796,8 @@ AZGO
  fi
  cd source
  geo=https://github.com/Loyalsoldier/v2ray-rules-dat/releases
- tag=$(curl --proto '=https' -fsSIL --retry 3 "$geo/latest" | tr -d '\r' | sed -n 's#^[Ll]ocation: .*/tag/##p' | head -1)
+ log 'Resolving DNS geo assets...'
+ tag=$(curl --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 60 -fsSIL --retry 3 "$geo/latest"  | tr -d '\r' | sed -n 's#^[Ll]ocation: .*/tag/##p' | head -1)
  [[ "$tag" =~ ^[0-9]{8,16}$ ]] || die 'Missing geo release tag'
  for asset in geosite.dat geoip.dat; do
   download "$geo/download/$tag/$asset.sha256sum" "$asset.sum"
@@ -11776,11 +11807,17 @@ AZGO
   verify "internal/geo/data/$asset" "$sum"
  done
  echo "$tag" > internal/geo/data/version.txt
- go mod download
+ log 'Fetching Go dependencies...'
+ az_progress dependencies timeout 600 go mod download || az_progress retry timeout 600 go mod download
  go mod verify
- go test -mod=readonly -p 1 ./internal/engine -run '^TestRouteSelection$'
- go build -mod=readonly -p 1 -trimpath -ldflags '-s -w -X github.com/Sir-MmD/dns-ui/internal/version.Version=v0.2.0' -o "$WORK/dns-ui" ./cmd/dns-ui
+ log 'Checking DNS routes...'
+ az_progress DNS-test timeout 1200 go test -mod=readonly -p 1 ./internal/engine -run '^TestRouteSelection$'
+ log 'Building DNS engine...'
+ az_progress DNS-build timeout 1800 go build -mod=readonly -p 1 -trimpath -ldflags '-s -w -X github.com/Sir-MmD/dns-ui/internal/version.Version=v0.2.0' -o "$WORK/dns-ui" ./cmd/dns-ui
  printf '%s %s\n' "$srcHash" "$(sha256sum "$WORK/dns-ui" | cut -d' ' -f1)" > "$WORK/dns-front.build"
+ install -m 700 "$WORK/dns-ui" "$cache.new"
+ mv -f "$cache.new" "$cache"
+ cut -d' ' -f2 "$WORK/dns-front.build" > "$cache.sha"
 )
 
 STAGE=nova-base
@@ -163112,6 +163149,9 @@ systemctl is-active --quiet xray.service || die 'Xray is still unhealthy; inspec
 STAGE=public-ports
 systemctl start alireza-web-ports.service
 STAGE=trusted-tls
+for port in 80 443; do
+ if ! ss -H -ltn "sport = :$port" | grep -q .; then log "No local TCP listener on $port. Check nova-agent and xray."; fi
+done
 cat > /etc/systemd/system/alireza-cert-renew.service <<TLS_RENEW_SERVICE
 [Unit]
 Description=alirezaserver managed IP certificate renewal
@@ -163137,7 +163177,9 @@ TLS_OK=0
 if printf '%s\n' '{"operation":"auto"}' | node "$APP/tls-control.mjs"; then
  TLS_OK=1
 else
- log 'Trusted TLS not verified. Continuing local checks only. Check DNS A/AAAA, inbound TCP 80 and 443 and certificate status.'
+ log 'Trusted TLS not verified. Check DNS A/AAAA, provider firewall and external TCP 80/443. A successful ping does not verify HTTP access.'
+ iptables -w 5 -S AZ_PANEL_WEB || true
+ nft list table inet az_dns_front || true
  ss -H -lntp '( sport = :80 or sport = :443 )' || true
 fi
 
