@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 base=https://raw.githubusercontent.com/a47555291-collab/alirezaserver/main
-sha=df0b2f9adff81c637cbde18825703b27751fe3091926f6ab9eb67b23cb98f4b9
+sha=50bd80bbc7fd533d008c6b263a02e281fca12395145d0b0222f053a2bb2589d9
 tmp=$(mktemp ./install.sh.XXXXXXXX)
 trap 'rm -f -- "$tmp"' EXIT
 curl -fSL --proto '=https' --retry 3 --connect-timeout 20 --max-time 600 "$base/install.sh?sha=$sha" -o "$tmp"

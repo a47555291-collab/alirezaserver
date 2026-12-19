@@ -228,7 +228,7 @@ def uninstall():
  if input('Type DELETE ALIREZA to continue: ')!='DELETE ALIREZA':print('Cancelled');return
  system=pathlib.Path('/etc/systemd/system')
  import re
- units=[p for p in system.iterdir() if re.fullmatch(r'(?:alireza-(?:core|dns-ui|firewall|update|update-recover|cert-renew|openvpn@|hashem-[\w-]+)|alirezabot-(?:php|poller|maintenance|remote-tunnel))\.(?:service|timer)',p.name)]
+ units=[p for p in system.iterdir() if re.fullmatch(r'(?:alireza-(?:core|dns-ui|web-ports|firewall|update|update-recover|cert-renew|openvpn@|hashem-[\w-]+)|alirezabot-(?:php|poller|maintenance|remote-tunnel))\.(?:service|timer)',p.name)]
  live=run(['systemctl','list-units','--all','--plain','--no-legend','alireza-openvpn@*.service'],capture_output=True,text=True)
  targets=[s.split()[0] for s in live.stdout.splitlines() if s.split() and re.fullmatch(r'alireza-openvpn@[a-f0-9]{12}\.service',s.split()[0])]
  targets+=[p.name for p in sorted(units,key=lambda p:p.suffix!='.timer') if '@.' not in p.name]
@@ -12869,7 +12869,7 @@ with tempfile.TemporaryDirectory(prefix='alirezaserver-backup-') as temp:
     with tarfile.open(target,'w:gz') as tar:
         for name in ['etc/nova/origin.pem','etc/nova/origin.key','etc/nova/certs','etc/systemd/system/xray.service.d/90-alirezaserver-access.conf','etc/logrotate.d/alirezaserver-xray','usr/local/bin/alireza','opt/alirezaserver','var/lib/alirezaserver','opt/alirezabot','opt/alirezaserver-hashem','var/lib/alirezabot','etc/alirezaserver-hashem','etc/logrotate.d/alirezabot','etc/systemd/system/AdGuardHome.service','etc/systemd/system/alireza-firewall.service','etc/systemd/system/alireza-openvpn@.service','etc/systemd/system/nova-agent.service.d/alirezaserver.conf','etc/systemd/system/nova-agent.service.d/zz-alirezaserver.conf']:
             if pathlib.Path('/'+name).exists():tar.add('/'+name,arcname=name,filter=filter_entry)
-        for name in ['alireza-cert-renew.service','alireza-cert-renew.timer','alireza-update.service','alireza-update.timer','alireza-update-recover.service']:
+        for name in ['alireza-web-ports.timer','alireza-web-ports.service','alireza-cert-renew.service','alireza-cert-renew.timer','alireza-update.service','alireza-update.timer','alireza-update-recover.service']:
             path=pathlib.Path('/etc/systemd/system')/name
             if path.exists():tar.add(path,arcname='etc/systemd/system/'+name)
         for pattern in ['alirezabot-*.service','alirezabot-*.timer','alireza-hashem-*.service','alireza-hashem-*.timer']:
@@ -13600,7 +13600,7 @@ if(process.env.ALIREZA_NO_HOOK!=='1') {
       if(/[\\\x00-\x20]/.test(checkedTail)||/%2f|%5c|%2e/i.test(checkedTail)||checkedTail.split('?')[0].split('/').includes('..')){json(res,400,{error:'Invalid path'});return true;}
       handle(req,res,base,tail.split('?')[0]).catch(e=>{console.error('alirezaserver:',e.message);if(!res.headersSent)json(res,e.status||500,{error:e.code||e.message,code:e.code});else res.destroy();});return true;
     }
-    wrapHTML(req,res);return previous.call(this,event,...args);
+    wrapHTML(req,res);return entitlement.watch(req,res,()=>previous.call(this,event,...args));
   };
   entitlement.start(settings,()=>backend.database().prepare('SELECT count(*) n FROM users').get().n);backend.startCollector();
   inboundBulk.start(()=>shopContext(Number(process.env.NOVA_PORT||8088),basePath()||''));
@@ -13635,6 +13635,9 @@ systemctl stop alireza-update.service || true
 systemctl list-unit-files 'alireza-openvpn@*.service' --no-legend | while read -r unit _; do
   if [[ "$unit" =~ ^alireza-openvpn@[a-f0-9]{12}\.service$ ]]; then systemctl disable --now "$unit" || true; fi
 done
+systemctl disable --now alireza-web-ports.timer || true
+systemctl stop alireza-web-ports.service || true
+if [[ -f /opt/alirezaserver/web-ports.py ]]; then python3 /opt/alirezaserver/web-ports.py --remove; fi
 systemctl disable --now alireza-dns-ui.service alireza-core.service alireza-firewall.service || true
 /opt/alirezaserver/firewall.py --remove || echo 'Some add-on firewall rules could not be removed; inspect ALIREZA_* chains.' >&2
 rm -f -- /etc/systemd/system/nova-agent.service.d/alirezaserver.conf
@@ -16864,6 +16867,31 @@ export async function proxy(req,res,c,products){
 
 AZ_STUDIO_fox_mjs
 cat > "$APP/entitlement.mjs" <<'AZ_STUDIO_license'
+import {AsyncLocalStorage} from 'node:async_hooks';
+const quotaContext=new AsyncLocalStorage();
+export function watch(req,res,next){
+ if(!['POST','PATCH','PUT'].includes(req.method))return next();
+ const ctx={},head=res.writeHead,end=res.end;
+ let body;
+ function prepare(){
+   const user=ctx.denied==='USER',fa=/^fa/i.test(req.headers['accept-language']||'');
+   const error=fa?(user?'ظرفیت کاربران لایسنس تکمیل است. بخش لایسنس را بررسی کنید.':'ظرفیت نودهای لایسنس تکمیل است.'):(user?'User limit reached. Check your license capacity.':'Node limit reached. Check your license capacity.');
+   body=Buffer.from(JSON.stringify({error,code:'LICENSE_'+ctx.denied+'_LIMIT'}));
+   res.statusCode=409;
+   res.removeHeader('Content-Encoding');res.removeHeader('Transfer-Encoding');
+   res.setHeader('Content-Type','application/json; charset=utf-8');
+   res.setHeader('Content-Length',body.length);
+ }
+ res.writeHead=function(code,...args){
+   if(ctx.denied && code===500){prepare();return head.call(this,409)}
+   return head.call(this,code,...args)
+ };
+ res.end=function(...args){
+   if(!this.headersSent&&ctx.denied&&this.statusCode===500)prepare();
+   return body?end.call(this,body,args.find(x=>typeof x==='function')):end.apply(this,args)
+ };
+ return quotaContext.run(ctx,next)
+}
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {seal,unseal} from './vault.mjs';
@@ -16903,7 +16931,9 @@ export function start(settings,extra){
  db.function('az_can_grow',(old,next)=>{
  const parse=x=>x?JSON.parse(typeof x==='string'?x:Buffer.from(x).toString()):{};
  const a=count(parse(old)),b=count(parse(next));
- return Number((b.nodes<=a.nodes||fits('nodes',b.nodes))&&(b.users<=a.users||fits('users',b.users+ov())))
+ const nodes=b.nodes<=a.nodes||fits('nodes',b.nodes),users=b.users<=a.users||fits('users',b.users+ov());
+ const ctx=quotaContext.getStore();if(ctx&&(!nodes||!users))ctx.denied=nodes?'USER':'NODE';
+ return Number(nodes&&users)
  });
  for(const op of ['INSERT','UPDATE'])db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS az_limit_${op} BEFORE ${op} ON kvstore WHEN NEW.k='network-settings.json' AND az_can_grow((SELECT v FROM kvstore WHERE k=NEW.k),NEW.v)=0 BEGIN SELECT RAISE(ABORT,'LICENSE_LIMIT'); END;`)
  };
@@ -146303,7 +146333,7 @@ def uninstall():
  if input('Type DELETE ALIREZA to continue: ')!='DELETE ALIREZA':print('Cancelled');return
  system=pathlib.Path('/etc/systemd/system')
  import re
- units=[p for p in system.iterdir() if re.fullmatch(r'(?:alireza-(?:core|dns-ui|firewall|update|update-recover|cert-renew|openvpn@|hashem-[\w-]+)|alirezabot-(?:php|poller|maintenance|remote-tunnel))\.(?:service|timer)',p.name)]
+ units=[p for p in system.iterdir() if re.fullmatch(r'(?:alireza-(?:core|dns-ui|web-ports|firewall|update|update-recover|cert-renew|openvpn@|hashem-[\w-]+)|alirezabot-(?:php|poller|maintenance|remote-tunnel))\.(?:service|timer)',p.name)]
  live=run(['systemctl','list-units','--all','--plain','--no-legend','alireza-openvpn@*.service'],capture_output=True,text=True)
  targets=[s.split()[0] for s in live.stdout.splitlines() if s.split() and re.fullmatch(r'alireza-openvpn@[a-f0-9]{12}\.service',s.split()[0])]
  targets+=[p.name for p in sorted(units,key=lambda p:p.suffix!='.timer') if '@.' not in p.name]
@@ -162833,6 +162863,73 @@ if systemctl is-active --quiet AdGuardHome.service; then
  systemctl show AdGuardHome.service -p ExecStart --value | grep -q '/opt/alirezaserver/adguard/' || die 'Unmanaged DNS service'
  systemctl disable --now AdGuardHome.service
 fi
+cat > "$APP/web-ports.py" <<'AZ_PORTS'
+import fcntl, subprocess, sys, json, sqlite3, re, pathlib, ipaddress
+chain='AZ_PANEL_WEB'
+def rules(family):
+    out=[]
+    for original,dest in [(80,80),(443,443),(80,18080),(443,18443)]:
+        nat=' --ctstate DNAT' if original!=dest else ''
+        out.append(f'-p tcp --dport {dest} -m conntrack --ctdir ORIGINAL --ctorigdstport {original}{nat} -j ACCEPT')
+    db=pathlib.Path('/var/lib/nova/nova.db')
+    if db.exists():
+        with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True) as conn:
+            row=conn.execute("select v from kvstore where k='network-settings.json'").fetchone()
+        conn.close()
+        ports={str(i.get('port')) for i in (json.loads(row[0]).get('inbounds') or []) if i.get('enabled',True) and (i.get('nodeId') or 'local')=='local'} if row else set()
+        for line in subprocess.check_output(['ss','-H','-lnptu',family],text=True).splitlines():
+            if not re.search(r'\("(xray|sing-box)",',line): continue
+            fields=line.split()
+            addr,port=fields[4].rsplit(':',1)
+            addr=addr.strip('[]').split('%')[0]
+            if addr!='*' and ipaddress.ip_address(addr).is_loopback:continue
+            if port not in ports or not 1024<=int(port)<=65535 or int(port) in (8088,18080,18443,18185):continue
+            proto=fields[0]
+            if proto in ('tcp','udp'):out.append(f'-p {proto} --dport {port} -m conntrack --ctdir ORIGINAL --ctorigdstport {port} -j ACCEPT')
+    return sorted(set(out))
+def sync(tool,family,remove):
+    def run(*args,check=True):
+        return subprocess.run([tool,'-w','10',*args],text=True,capture_output=True,check=check,timeout=20)
+    jump=['-j',chain]
+    if remove:
+        while run('-C','INPUT',*jump,check=False).returncode==0:run('-D','INPUT',*jump)
+        if run('-S',chain,check=False).returncode==0:
+            run('-F',chain);run('-X',chain)
+        return
+    wanted=rules(family)
+    current=run('-S',chain,check=False)
+    if current.returncode or current.stdout.count('-A '+chain+' ')!=len(wanted) or any(run('-C',chain,*r.split(),check=False).returncode for r in wanted):
+        payload='*filter\n:'+chain+' - [0:0]\n-F '+chain+'\n'+''.join('-A '+chain+' '+r+'\n' for r in wanted)+'COMMIT\n'
+        subprocess.run([tool+'-restore','--noflush','-w','10'],input=payload,text=True,check=True,timeout=20)
+    if run('-C','INPUT',*jump,check=False).returncode:run('-I','INPUT','1',*jump)
+if __name__=='__main__':
+    with open('/run/alireza-web.lock','w') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        sync('iptables','-4','--remove' in sys.argv)
+        if pathlib.Path('/proc/net/if_inet6').exists():sync('ip6tables','-6','--remove' in sys.argv)
+AZ_PORTS
+chmod 700 "$APP/web-ports.py"
+cat > /etc/systemd/system/alireza-web-ports.service <<'AZ_SYNC'
+[Unit]
+Description=Reconcile public panel and active Nova listener ports
+After=ufw.service network.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/alirezaserver/web-ports.py
+AZ_SYNC
+cat > /etc/systemd/system/alireza-web-ports.timer <<'AZ_TIMER'
+[Unit]
+Description=Refresh panel firewall after listener changes
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=60s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
+AZ_TIMER
+systemctl daemon-reload
+systemctl start alireza-web-ports.service
+systemctl enable --now alireza-web-ports.timer
 systemctl enable --now alireza-dns-ui
 if ! nft list table inet az_dns_front >/dev/null 2>&1; then
  log 'Shared listeners not active. Continuing to test Nova and TLS. Check journalctl -u alireza-dns-ui.'
@@ -163012,6 +163109,8 @@ if ! systemctl is-active --quiet xray.service; then
   systemctl restart xray.service
 fi
 systemctl is-active --quiet xray.service || die 'Xray is still unhealthy; inspect journalctl -u xray.service.'
+STAGE=public-ports
+systemctl start alireza-web-ports.service
 STAGE=trusted-tls
 cat > /etc/systemd/system/alireza-cert-renew.service <<TLS_RENEW_SERVICE
 [Unit]

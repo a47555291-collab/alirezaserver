@@ -84,3 +84,9 @@ A key binds to one installation. The license service receives the key, a random 
 Fresh installations use the native editor. Protocols exclusive to an older VPN-UI engine still require that engine. Linking a service adds it to the subscription **web page**. Client-specific import formats differ.
 
 [Release notes](CHANGELOG.md) · [Component notices](NOTICE.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+
+## Automatic ingress and TLS
+
+The installer manages AZ_PANEL_WEB in the host INPUT path before UFW. It permits TCP 80/443 and their connection-tracked DNS redirects. Keep 18080, 18443, 18185 and 8088 private. Every minute it checks enabled local Nova ports against live Xray and sing-box sockets. DNS and OpenVPN retain separate rules. UFW status alone does not show these rules. Inspect with `sudo iptables -S AZ_PANEL_WEB`. Use the installer rollback before removing the files.
+
+Allow web traffic and required service ports at your provider. Public HTTP validation must reach this host. Check certificates with `sudo alireza tls-status`. Basic quota errors now return HTTP 409 on native user creation.
