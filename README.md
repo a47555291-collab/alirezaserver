@@ -1,3 +1,5 @@
+**Community edition · No activation or license quota**
+
 <div align="center">
 
 ![Alireza Server](assets/cover.svg)
@@ -6,11 +8,11 @@
 
 ![Release candidate](https://img.shields.io/badge/release-0.8.0--rc.17-998fff?style=flat-square) ![Linux](https://img.shields.io/badge/Linux-amd64-68dfca?style=flat-square) ![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04-f98a56?style=flat-square) ![Debian](https://img.shields.io/badge/Debian-12%20%7C%2013-e07198?style=flat-square)
 
-[🚀 Install](#install) · [📸 Screenshots](GALLERY.md) · [🔑 Get a license](https://t.me/Alirezaserver2bot) · [🛡 Security](SECURITY.md)
+[🚀 Install](#install) · [📸 Screenshots](GALLERY.md) · [🛡 Security](SECURITY.md)
 
 </div>
 
-Manage Nova inbounds, OpenVPN clients, DNS and subscription delivery from a single dashboard. Use the web storefront or Telegram to sell your services. The [license bot](https://t.me/Alirezaserver2bot) manages access to the panel itself.
+Manage Nova inbounds, OpenVPN clients, DNS and subscription delivery from a single dashboard. Use the web storefront or Telegram to sell your services.
 
 ![Manual inbound editor](assets/inbound1240.png)
 
@@ -54,15 +56,6 @@ Stop if verification fails. Once installation finishes, open the panel address p
 
 [View all mobile and desktop screenshots →](GALLERY.md) · Preview data is illustrative.
 
-## 🔑 Plans and activation
-
-The basic plan includes **one local node and one account**. Nova and OpenVPN accounts count toward the user allowance. External legacy accounts, DNS clients and admins are counted separately.
-
-1. Open [@Alirezaserver2bot](https://t.me/Alirezaserver2bot) and send `/start`.
-2. Choose an available plan and pay with Telegram Stars. Find issued keys under `/licenses`.
-3. In the owner dashboard, select **License**, paste the key and click **Activate**.
-
-A key binds to one installation. The license service receives the key, a random installation identifier and aggregate user and node counts over HTTPS. Checks run every 15 minutes. A previously verified plan can stay active offline for up to 24 hours, subject to expiry. Falling back to Basic restricts new accounts and nodes without erasing existing records. For payment help use `/paysupport` in the bot.
 
 ## Terminal reference
 
@@ -89,4 +82,4 @@ Fresh installations use the native editor. Protocols exclusive to an older VPN-U
 
 The installer manages AZ_PANEL_WEB in the host INPUT path before UFW. It permits TCP 80/443 and their connection-tracked DNS redirects. Keep 18080, 18443, 18185 and 8088 private. Every minute it checks enabled local Nova ports against live Xray and sing-box sockets. DNS and OpenVPN retain separate rules. UFW status alone does not show these rules. Inspect with `sudo iptables -S AZ_PANEL_WEB`. Use the installer rollback before removing the files.
 
-Allow web traffic and required service ports at your provider. Public HTTP validation must reach this host. Check certificates with `sudo alireza tls-status`. Basic quota errors now return HTTP 409 on native user creation.
+Allow web traffic and required service ports at your provider. Public HTTP validation must reach this host. Check certificates with `sudo alireza tls-status`.
